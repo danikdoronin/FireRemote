@@ -132,8 +132,19 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
         }
     }
 
+    /** Text wie die offizielle App: Tastatur-Status abfragen, dann ein Zeichen pro Anfrage. */
     fun text(t: String) {
-        if (t.isNotEmpty()) command("/v1/FireTV/keyboard", """{"text":"${json(t)}"}""")
+        if (t.isEmpty()) return
+        val h = host ?: error("Nicht verbunden")
+        runCatching { withWake { http("GET", "https://$h:$PORT/v1/FireTV/keyboard", null, headers(true)) } }
+        var i = 0
+        while (i < t.length) {
+            val cp = t.codePointAt(i)
+            val ch = String(Character.toChars(cp))
+            command("/v1/FireTV/text", """{"text":"${json(ch)}"}""")
+            i += Character.charCount(cp)
+        }
+        runCatching { http("GET", "https://$h:$PORT/v1/FireTV/keyboard", null, headers(true)) }
     }
 
     /** Startet die erste App aus der Liste, die der Fire TV annimmt. */

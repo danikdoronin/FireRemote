@@ -688,7 +688,7 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().focusRequester(focus)
                 )
                 Text(
-                    "Zuerst auf dem TV ein Suchfeld auswählen. Umlaute werden nicht unterstützt.",
+                    "Zuerst auf dem TV ein Suchfeld auswählen. Danach auf dem TV mit OK bestätigen bzw. Suche starten.",
                     style = MaterialTheme.typography.bodySmall, color = Color.Gray
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
