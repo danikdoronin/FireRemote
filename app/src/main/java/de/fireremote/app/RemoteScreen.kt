@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Home
@@ -116,7 +118,7 @@ fun AppRoot(vm: RemoteViewModel) {
                         if (device == 0) {
                             Text(
                                 when (state) {
-                                    is ConnState.Connected -> "Verbunden: ${state.name}"
+                                    is ConnState.Connected -> "Verbunden: ${state.name} · ${if (state.mode == Mode.PIN) "PIN" else "ADB"}"
                                     ConnState.Connecting -> "Verbinde …"
                                     else -> "Nicht verbunden"
                                 },
@@ -172,19 +174,26 @@ fun AppRoot(vm: RemoteViewModel) {
 
 @Composable
 private fun ConnectContent(vm: RemoteViewModel) {
+    val pinMode = vm.mode == Mode.PIN
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            Icons.Filled.Tv, null,
-            Modifier.size(56.dp).align(Alignment.CenterHorizontally),
-            tint = MaterialTheme.colorScheme.primary
-        )
         Text(
             "Mit Fire TV verbinden",
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+
+        // Verbindungsart
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DeviceChip("Mit PIN", Icons.Filled.Pin, pinMode, Modifier.weight(1f)) { vm.selectMode(Mode.PIN) }
+            DeviceChip("Über ADB", Icons.Filled.DeveloperMode, !pinMode, Modifier.weight(1f)) { vm.selectMode(Mode.ADB) }
+        }
+        Text(
+            if (pinMode) "Wie BoostVision: Der Fernseher zeigt eine PIN an, die du hier eingibst. Keine Entwickleroptionen nötig."
+            else "Über die Entwickler-Schnittstelle. Etwas schneller, App-Liste und Löschen-Taste funktionieren.",
+            style = MaterialTheme.typography.bodySmall, color = Color.Gray
         )
 
         OutlinedTextField(
@@ -212,7 +221,7 @@ private fun ConnectContent(vm: RemoteViewModel) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Suche im WLAN …")
-            } else Text("Fire TV im WLAN suchen")
+            } else Text("Geräte im WLAN suchen")
         }
 
         vm.found.forEach { ip ->
@@ -224,13 +233,11 @@ private fun ConnectContent(vm: RemoteViewModel) {
                 }
             }
         }
-        if (!vm.scanning && vm.found.isEmpty() && vm.state == ConnState.Disconnected) {
-            Text("Tipp: Erst die Einrichtung unten am Fire TV erledigen, dann suchen.", color = Color.Gray)
-        }
 
         when (val s = vm.state) {
             ConnState.Connecting -> Text(
-                "Verbinde … Beim ersten Mal erscheint auf dem Fernseher „USB-Debugging zulassen?“ – " +
+                if (pinMode) "Verbinde … gleich erscheint auf dem Fernseher eine PIN."
+                else "Verbinde … Beim ersten Mal erscheint auf dem Fernseher „USB-Debugging zulassen?“ – " +
                     "„Immer von diesem Computer zulassen“ anhaken und OK drücken."
             )
             is ConnState.Error -> Text("Fehler: ${s.message}", color = MaterialTheme.colorScheme.error)
@@ -239,14 +246,50 @@ private fun ConnectContent(vm: RemoteViewModel) {
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Einmalig am Fire TV einrichten", fontWeight = FontWeight.Bold)
-                Text("1. Einstellungen → Mein Fire TV → Info → 7× auf den Gerätenamen klicken (Entwickleroptionen werden freigeschaltet).")
-                Text("2. Einstellungen → Mein Fire TV → Entwickleroptionen → ADB-Debugging: EIN.")
-                Text("3. IP-Adresse findest du unter Mein Fire TV → Info → Netzwerk.")
-                Text("4. Handy und Fire TV müssen im selben WLAN sein.")
+                if (pinMode) {
+                    Text("So geht's", fontWeight = FontWeight.Bold)
+                    Text("1. Fire TV einschalten, Handy im selben WLAN.")
+                    Text("2. „Geräte im WLAN suchen“ und den Fire TV antippen – oder IP eingeben (Mein Fire TV → Info → Netzwerk).")
+                    Text("3. Die 4-stellige PIN vom Fernseher hier eingeben. Fertig – das merkt sich die App.")
+                } else {
+                    Text("Einmalig am Fire TV einrichten", fontWeight = FontWeight.Bold)
+                    Text("1. Einstellungen → Mein Fire TV → Info → 7× auf den Gerätenamen klicken (Entwickleroptionen werden freigeschaltet).")
+                    Text("2. Einstellungen → Mein Fire TV → Entwickleroptionen → ADB-Debugging: EIN.")
+                    Text("3. IP-Adresse findest du unter Mein Fire TV → Info → Netzwerk.")
+                    Text("4. Handy und Fire TV müssen im selben WLAN sein.")
+                }
             }
         }
     }
+
+    (vm.state as? ConnState.NeedPin)?.let { PinDialog(vm) }
+}
+
+@Composable
+private fun PinDialog(vm: RemoteViewModel) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { vm.cancelPin() },
+        title = { Text("PIN eingeben") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Gib die PIN ein, die jetzt auf dem Fernseher angezeigt wird.")
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { v -> pin = v.filter { it.isDigit() }.take(8) },
+                    singleLine = true,
+                    placeholder = { Text("1234") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (pin.isNotEmpty()) vm.submitPin(pin) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { vm.submitPin(pin) }, enabled = pin.length >= 4) { Text("Koppeln") }
+        },
+        dismissButton = { TextButton(onClick = { vm.cancelPin() }) { Text("Abbrechen") } }
+    )
 }
 
 /* ---------------------------- Fernbedienung ---------------------------- */
@@ -336,7 +379,7 @@ private fun QuickAppsRow(vm: RemoteViewModel) {
         QuickAppButton("Prime", Color(0xFF1E88E5), Modifier.weight(1f)) {
             vm.quickLaunch(
                 "Prime Video",
-                listOf("com.amazon.firebat", "com.amazon.avod", "com.amazon.amazonvideo.livingroom")
+                listOf("com.amazon.cloud9", "com.amazon.firebat", "com.amazon.avod", "com.amazon.amazonvideo.livingroom")
             )
         }
     }
@@ -573,11 +616,15 @@ private fun AppsPanel(vm: RemoteViewModel, modifier: Modifier) {
             Text("Installierte Apps", Modifier.weight(1f), fontWeight = FontWeight.Bold)
             IconButton(onClick = { vm.loadApps() }) { Icon(Icons.Filled.Refresh, "Neu laden") }
         }
-        if (vm.apps.isEmpty()) {
+        val pinMode = (vm.state as? ConnState.Connected)?.mode == Mode.PIN
+        val list = if (pinMode) knownApps.keys.toList() else vm.apps
+        if (pinMode) {
+            Text("Im PIN-Modus kann die App-Liste nicht gelesen werden – hier bekannte Apps zum Starten:", color = Color.Gray)
+        } else if (vm.apps.isEmpty()) {
             Text("Lade App-Liste …", color = Color.Gray)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(vm.apps) { pkg ->
+            items(list) { pkg ->
                 Card(Modifier.fillMaxWidth().clickable { vm.launchApp(pkg) }) {
                     Column(Modifier.padding(14.dp)) {
                         Text(prettyName(pkg), fontWeight = FontWeight.SemiBold)
@@ -591,7 +638,8 @@ private fun AppsPanel(vm: RemoteViewModel, modifier: Modifier) {
 
 private val knownApps = mapOf(
     "com.netflix.ninja" to "Netflix",
-    "com.amazon.firebat" to "Prime Video",
+    "com.amazon.cloud9" to "Prime Video",
+    "com.amazon.firebat" to "Prime Video (alt)",
     "com.amazon.avod" to "Prime Video",
     "com.amazon.firetv.youtube" to "YouTube",
     "com.google.android.youtube.tv" to "YouTube",

@@ -14,35 +14,53 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/** PIN = wie BoostVision / offizielle App (kein ADB nötig), ADB = über Entwickleroptionen. */
+enum class Mode { PIN, ADB }
 
 sealed interface ConnState {
     data object Disconnected : ConnState
     data object Connecting : ConnState
-    data class Connected(val name: String, val host: String) : ConnState
+    data class NeedPin(val host: String) : ConnState
+    data class Connected(val name: String, val host: String, val mode: Mode) : ConnState
     data class Error(val message: String) : ConnState
 }
 
 class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("remote", Context.MODE_PRIVATE)
-    private val controller = FireTvController(app)
+    private val adbClient = FireTvController(app)
+    private val pinClient = FireTvPinClient(prefs)
 
-    // Ein Thread für alle ADB-Befehle -> Tastendrücke kommen in der richtigen Reihenfolge an
+    // Ein Thread für alle Befehle -> Tastendrücke kommen in der richtigen Reihenfolge an
     private val executor = Executors.newSingleThreadExecutor()
-    private val adb = executor.asCoroutineDispatcher()
+    private val worker = executor.asCoroutineDispatcher()
+    private val pending = AtomicInteger(0)
 
     var state by mutableStateOf<ConnState>(ConnState.Disconnected)
         private set
     var host by mutableStateOf(prefs.getString("host", "") ?: "")
+    var mode by mutableStateOf(
+        runCatching { Mode.valueOf(prefs.getString("mode", "PIN")!!) }.getOrDefault(Mode.PIN)
+    )
+        private set
     var scanning by mutableStateOf(false)
         private set
     val found = mutableStateListOf<String>()
     var apps by mutableStateOf<List<String>>(emptyList())
         private set
 
-    init {
-        if (host.isNotBlank()) connect(host)
+    private val connectedMode: Mode?
+        get() = (state as? ConnState.Connected)?.mode
+
+    fun selectMode(m: Mode) {
+        mode = m
+        prefs.edit().putString("mode", m.name).apply()
+        if (state is ConnState.Error || state is ConnState.NeedPin) state = ConnState.Disconnected
     }
+
+    /* ---------- Verbinden ---------- */
 
     fun connect(target: String = host) {
         val t = target.trim()
@@ -50,42 +68,80 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         host = t
         prefs.edit().putString("host", t).apply()
         state = ConnState.Connecting
+        val m = mode
         viewModelScope.launch {
             state = try {
-                val name = withContext(adb) { controller.connect(t) }
-                ConnState.Connected(name, t)
+                val name = withContext(worker) {
+                    if (m == Mode.ADB) adbClient.connect(t) else pinClient.connect(t)
+                }
+                ConnState.Connected(name, t, m)
+            } catch (e: FireTvPinClient.PairingRequired) {
+                ConnState.NeedPin(t)
             } catch (e: Throwable) {
-                ConnState.Error(e.message ?: e.javaClass.simpleName)
+                ConnState.Error(friendly(e))
             }
         }
     }
 
+    fun submitPin(pin: String) {
+        val s = state as? ConnState.NeedPin ?: return
+        state = ConnState.Connecting
+        viewModelScope.launch {
+            state = try {
+                val name = withContext(worker) { pinClient.verifyPin(pin) }
+                ConnState.Connected(name, s.host, Mode.PIN)
+            } catch (e: Throwable) {
+                ConnState.Error(friendly(e))
+            }
+        }
+    }
+
+    fun cancelPin() {
+        state = ConnState.Disconnected
+    }
+
     fun disconnect() {
-        viewModelScope.launch(adb) { controller.disconnect() }
+        viewModelScope.launch(worker) {
+            adbClient.disconnect()
+            pinClient.disconnect()
+        }
         state = ConnState.Disconnected
         apps = emptyList()
     }
 
-    fun key(code: Int) = send { controller.key(code) }
-    fun text(t: String) = send { controller.text(t) }
-    fun openSettings() = send { controller.openSettings() }
-    fun launchApp(pkg: String) = send { controller.launch(pkg) }
+    /* ---------- Befehle ---------- */
+
+    fun key(code: Int) = send { m -> if (m == Mode.PIN) pinClient.key(code) else adbClient.key(code) }
+    fun text(t: String) = send { m -> if (m == Mode.PIN) pinClient.text(t) else adbClient.text(t) }
+    fun launchApp(pkg: String) = send { m -> if (m == Mode.PIN) pinClient.launchFirst(listOf(pkg)) else adbClient.launch(pkg) }
+
+    fun openSettings() {
+        if (connectedMode == Mode.PIN) {
+            quickLaunch("Einstellungen", listOf("com.amazon.tv.settings.v2", "com.amazon.tv.settings"))
+        } else send { adbClient.openSettings() }
+    }
 
     /* ---------- Schnellzugriff ---------- */
 
     fun quickLaunch(name: String, candidates: List<String>) {
-        if (state !is ConnState.Connected) return
-        viewModelScope.launch(adb) {
+        val m = connectedMode ?: return
+        viewModelScope.launch(worker) {
             try {
-                val ok = controller.launchFirst(candidates)
+                val ok = if (m == Mode.PIN) pinClient.launchFirst(candidates) else adbClient.launchFirst(candidates)
                 if (!ok) withContext(Dispatchers.Main) {
-                    Toast.makeText(getApplication(), "$name ist auf dem Fire TV nicht installiert", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(getApplication(), "$name konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Throwable) {
-                withContext(Dispatchers.Main) {
-                    state = ConnState.Error("Verbindung verloren: ${e.message ?: e.javaClass.simpleName}")
-                }
+                withContext(Dispatchers.Main) { state = ConnState.Error("Verbindung verloren: ${friendly(e)}") }
             }
+        }
+    }
+
+    fun loadApps() {
+        if (connectedMode != Mode.ADB) return
+        viewModelScope.launch {
+            runCatching { withContext(worker) { adbClient.listApps() } }
+                .onSuccess { apps = it }
         }
     }
 
@@ -113,21 +169,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun volumeDown() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_DOWN) else key(FireTvController.VOL_DOWN)
     fun mute() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.MUTE) else key(FireTvController.MUTE)
 
-    fun loadApps() {
-        if (state !is ConnState.Connected) return
-        viewModelScope.launch {
-            runCatching { withContext(adb) { controller.listApps() } }
-                .onSuccess { apps = it }
-        }
-    }
+    /* ---------- Suche im WLAN ---------- */
 
     fun scan() {
         if (scanning) return
         scanning = true
         found.clear()
+        val port = if (mode == Mode.ADB) 5555 else FireTvPinClient.WAKE_PORT
         viewModelScope.launch {
             try {
-                NetworkScanner.scan { ip ->
+                NetworkScanner.scan(port) { ip ->
                     withContext(Dispatchers.Main) { if (ip !in found) found.add(ip) }
                 }
             } finally {
@@ -136,22 +187,39 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun send(block: () -> Unit) {
-        if (state !is ConnState.Connected) return
-        viewModelScope.launch(adb) {
+    /* ---------- intern ---------- */
+
+    private fun send(block: (Mode) -> Unit) {
+        val m = connectedMode ?: return
+        // Beim Gedrückthalten nicht zu viele Befehle stapeln (sonst "läuft" die Auswahl nach)
+        if (pending.get() >= 2) return
+        pending.incrementAndGet()
+        viewModelScope.launch(worker) {
             try {
-                block()
+                block(m)
             } catch (e: Throwable) {
-                withContext(Dispatchers.Main) {
-                    state = ConnState.Error("Verbindung verloren: ${e.message ?: e.javaClass.simpleName}")
-                }
+                withContext(Dispatchers.Main) { state = ConnState.Error("Verbindung verloren: ${friendly(e)}") }
+            } finally {
+                pending.decrementAndGet()
             }
         }
     }
 
+    private fun friendly(e: Throwable): String = when (e) {
+        is java.net.ConnectException -> "Fire TV nicht erreichbar – IP-Adresse und WLAN prüfen"
+        is java.net.SocketTimeoutException -> "Zeitüberschreitung – ist der Fire TV an?"
+        is java.net.NoRouteToHostException -> "Fire TV nicht im Netzwerk gefunden"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
     override fun onCleared() {
-        controller.disconnect()
+        adbClient.disconnect()
         executor.shutdown()
         irExecutor.shutdown()
+    }
+
+    init {
+        // Automatisch verbinden – im PIN-Modus nur, wenn schon gekoppelt (sonst würde der TV ungefragt eine PIN zeigen)
+        if (host.isNotBlank() && (mode == Mode.ADB || pinClient.hasToken(host))) connect(host)
     }
 }
