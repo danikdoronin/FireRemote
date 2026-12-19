@@ -112,7 +112,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- Befehle ---------- */
 
     fun key(code: Int) = send { m -> if (m == Mode.PIN) pinClient.key(code) else adbClient.key(code) }
-    fun text(t: String) = send { m -> if (m == Mode.PIN) pinClient.text(t) else adbClient.text(t) }
+    // Text nie verwerfen (sonst fehlen Buchstaben) -> droppable = false
+    fun text(t: String) = send(droppable = false) { m -> if (m == Mode.PIN) pinClient.text(t) else adbClient.text(t) }
     fun launchApp(pkg: String) = send { m -> if (m == Mode.PIN) pinClient.launchFirst(listOf(pkg)) else adbClient.launch(pkg) }
 
     fun openSettings() {
@@ -190,10 +191,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- intern ---------- */
 
-    private fun send(block: (Mode) -> Unit) {
+    private fun send(droppable: Boolean = true, block: (Mode) -> Unit) {
         val m = connectedMode ?: return
         // Beim Gedrückthalten nicht zu viele Befehle stapeln (sonst "läuft" die Auswahl nach)
-        if (pending.get() >= 2) return
+        if (droppable && pending.get() >= 2) return
         pending.incrementAndGet()
         viewModelScope.launch(worker) {
             try {

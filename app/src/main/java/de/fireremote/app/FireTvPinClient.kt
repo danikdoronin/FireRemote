@@ -136,7 +136,12 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
     fun text(t: String) {
         if (t.isEmpty()) return
         val h = host ?: error("Nicht verbunden")
-        runCatching { withWake { http("GET", "https://$h:$PORT/v1/FireTV/keyboard", null, headers(true)) } }
+        // Tastatur-Status nur abfragen, wenn länger nicht getippt wurde (Live-Tippen bleibt flott)
+        val now = System.currentTimeMillis()
+        if (now - lastKeyboardQuery > 5000) {
+            runCatching { withWake { http("GET", "https://$h:$PORT/v1/FireTV/keyboard", null, headers(true)) } }
+        }
+        lastKeyboardQuery = now
         var i = 0
         while (i < t.length) {
             val cp = t.codePointAt(i)
@@ -144,8 +149,10 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
             command("/v1/FireTV/text", """{"text":"${json(ch)}"}""")
             i += Character.charCount(cp)
         }
-        runCatching { http("GET", "https://$h:$PORT/v1/FireTV/keyboard", null, headers(true)) }
     }
+
+    @Volatile
+    private var lastKeyboardQuery = 0L
 
     /** Startet die erste App aus der Liste, die der Fire TV annimmt. */
     fun launchFirst(candidates: List<String>): Boolean {

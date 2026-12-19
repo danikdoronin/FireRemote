@@ -96,6 +96,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -667,7 +668,9 @@ private fun prettyName(pkg: String): String =
 
 @Composable
 private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
+    // Live-Tastatur: jede Änderung im Feld wird sofort an den Fire TV geschickt
     var text by remember { mutableStateOf("") }
+    val pinMode = (vm.state as? ConnState.Connected)?.mode == Mode.PIN
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         delay(200)
@@ -675,24 +678,39 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Text an TV senden") },
+        title = { Text("Tastatur") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = { new ->
+                        val prefix = text.commonPrefixWith(new).length
+                        val removed = text.length - prefix
+                        val added = new.substring(prefix)
+                        repeat(removed) { vm.key(K.DEL) }
+                        if (added.isNotEmpty()) vm.text(added)
+                        text = new
+                    },
                     singleLine = true,
-                    placeholder = { Text("z. B. Suchbegriff") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { vm.text(text); text = "" }),
+                    placeholder = { Text("Einfach lostippen …") },
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Search
+                    ),
+                    keyboardActions = KeyboardActions(onSearch = { vm.key(K.ENTER) }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus)
                 )
                 Text(
-                    "Zuerst auf dem TV ein Suchfeld auswählen. Danach auf dem TV mit OK bestätigen bzw. Suche starten.",
+                    "Zuerst auf dem TV ein Suchfeld auswählen – jeder Buchstabe erscheint sofort auf dem TV." +
+                        if (pinMode) " Löschen geht im PIN-Modus nur über die TV-Tastatur." else "",
                     style = MaterialTheme.typography.bodySmall, color = Color.Gray
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { vm.key(K.DEL) }) {
+                    OutlinedButton(onClick = {
+                        vm.key(K.DEL)
+                        text = text.dropLast(1)
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.Backspace, "Löschen")
                     }
                     OutlinedButton(onClick = { vm.key(K.ENTER) }) {
@@ -702,9 +720,8 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(onClick = { vm.text(text); text = "" }) { Text("Senden") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Schließen") } }
+            Button(onClick = onDismiss) { Text("Fertig") }
+        }
     )
 }
 
