@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Einfaches Fernbedienungs-Symbol -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFECEFF1"
+        android:pathData="M44,26h20a6,6 0,0 1,6 6v44a6,6 0,0 1,-6 6h-20a6,6 0,0 1,-6 -6v-44a6,6 0,0 1,6 -6z" />
+    <path
+        android:fillColor="#FFFF9900"
+        android:pathData="M54,36m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path
+        android:fillColor="#FF1B2530"
+        android:pathData="M54,36m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+    <path
+        android:fillColor="#FF1B2530"
+        android:pathData="M45,52h6v5h-6zM57,52h6v5h-6zM45,61h6v5h-6zM57,61h6v5h-6zM51,70h6v5h-6z" />
+</vector>
