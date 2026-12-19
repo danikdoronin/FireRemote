@@ -330,7 +330,7 @@ private fun RemoteContent(vm: RemoteViewModel) {
 @Composable
 private fun TopRow(vm: RemoteViewModel) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        RoundKey(Icons.Filled.PowerSettingsNew, "Power", tint = Color(0xFFFF5252)) { vm.key(K.POWER) }
+        RoundKey(Icons.Filled.PowerSettingsNew, "Power", tint = Color(0xFFFF5252)) { vm.power() }
         RoundKey(Icons.Filled.Settings, "Einstellungen") { vm.openSettings() }
     }
 }
@@ -379,7 +379,7 @@ private fun QuickAppsRow(vm: RemoteViewModel) {
         QuickAppButton("Prime", Color(0xFF1E88E5), Modifier.weight(1f)) {
             vm.quickLaunch(
                 "Prime Video",
-                listOf("com.amazon.cloud9", "com.amazon.firebat", "com.amazon.avod", "com.amazon.amazonvideo.livingroom")
+                listOf("com.amazon.firebat", "com.amazon.avod", "com.amazon.amazonvideo.livingroom")
             )
         }
     }
@@ -497,7 +497,7 @@ private fun SamsungContent(vm: RemoteViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Lautstärke-Tasten im Fire-TV-Bereich steuern den Samsung-TV",
+                    "Power-, Lautstärke- und Stumm-Taste im Fire-TV-Bereich steuern den Samsung-TV",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -638,8 +638,7 @@ private fun AppsPanel(vm: RemoteViewModel, modifier: Modifier) {
 
 private val knownApps = mapOf(
     "com.netflix.ninja" to "Netflix",
-    "com.amazon.cloud9" to "Prime Video",
-    "com.amazon.firebat" to "Prime Video (alt)",
+    "com.amazon.firebat" to "Prime Video",
     "com.amazon.avod" to "Prime Video",
     "com.amazon.firetv.youtube" to "YouTube",
     "com.google.android.youtube.tv" to "YouTube",

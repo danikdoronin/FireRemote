@@ -167,6 +167,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     fun volumeUp() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_UP) else key(FireTvController.VOL_UP)
     fun volumeDown() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_DOWN) else key(FireTvController.VOL_DOWN)
+    fun power() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.POWER) else key(FireTvController.POWER)
     fun mute() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.MUTE) else key(FireTvController.MUTE)
 
     /* ---------- Suche im WLAN ---------- */
