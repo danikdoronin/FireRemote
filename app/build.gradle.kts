@@ -45,7 +45,14 @@ android {
 
 dependencies {
     // ADB-Protokoll (über WLAN) – damit werden die Tastendrücke an den Fire TV Stick geschickt
-    implementation("dev.mobile:dadb:1.2.7")
+    implementation("dev.mobile:dadb:1.2.7") {
+        // dadb liefert versehentlich JUnit mit – wird in der App nicht gebraucht
+        exclude(group = "org.junit.jupiter")
+        exclude(group = "org.junit.platform")
+        exclude(group = "org.opentest4j")
+        exclude(group = "org.apiguardian")
+        exclude(group = "junit")
+    }
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
