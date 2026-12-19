@@ -39,6 +39,23 @@ class FireTvController(private val context: Context) {
     fun disconnect() {
         runCatching { dadb?.close() }
         dadb = null
+        installed = null
+    }
+
+    @Volatile
+    private var installed: Set<String>? = null
+
+    /** Startet das erste installierte Paket aus der Liste. false = keins installiert. */
+    fun launchFirst(candidates: List<String>): Boolean {
+        val all = installed ?: sh("pm list packages")
+            .lines()
+            .map { it.removePrefix("package:").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+            .also { installed = it }
+        val pkg = candidates.firstOrNull { it in all } ?: return false
+        launch(pkg)
+        return true
     }
 
     private fun sh(cmd: String): String =

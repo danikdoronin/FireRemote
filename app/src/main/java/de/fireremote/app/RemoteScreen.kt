@@ -31,6 +31,14 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -96,6 +104,7 @@ import de.fireremote.app.FireTvController.Keys as K
 @Composable
 fun AppRoot(vm: RemoteViewModel) {
     var showKeyboard by remember { mutableStateOf(false) }
+    var device by rememberSaveable { mutableIntStateOf(0) }   // 0 = Fire TV, 1 = Samsung TV
     val state = vm.state
 
     Scaffold(
@@ -104,20 +113,28 @@ fun AppRoot(vm: RemoteViewModel) {
                 title = {
                     Column {
                         Text("Fire Remote", fontWeight = FontWeight.Bold)
-                        Text(
-                            when (state) {
-                                is ConnState.Connected -> "Verbunden: ${state.name}"
-                                ConnState.Connecting -> "Verbinde …"
-                                else -> "Nicht verbunden"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state is ConnState.Connected) MaterialTheme.colorScheme.primary
-                            else Color.Gray
-                        )
+                        if (device == 0) {
+                            Text(
+                                when (state) {
+                                    is ConnState.Connected -> "Verbunden: ${state.name}"
+                                    ConnState.Connecting -> "Verbinde …"
+                                    else -> "Nicht verbunden"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state is ConnState.Connected) MaterialTheme.colorScheme.primary
+                                else Color.Gray
+                            )
+                        } else {
+                            Text(
+                                if (vm.irAvailable) "Samsung TV · Infrarot" else "Kein Infrarot-Sender",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (vm.irAvailable) MaterialTheme.colorScheme.primary else Color.Gray
+                            )
+                        }
                     }
                 },
                 actions = {
-                    if (state is ConnState.Connected) {
+                    if (device == 0 && state is ConnState.Connected) {
                         IconButton(onClick = { showKeyboard = true }) {
                             Icon(Icons.Filled.Keyboard, "Tastatur")
                         }
@@ -129,8 +146,22 @@ fun AppRoot(vm: RemoteViewModel) {
             )
         }
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            if (state is ConnState.Connected) RemoteContent(vm) else ConnectContent(vm)
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            // Geräte-Umschalter
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DeviceChip("Fire TV", Icons.Filled.Tv, device == 0, Modifier.weight(1f)) { device = 0 }
+                DeviceChip("Samsung TV", Icons.Filled.SettingsRemote, device == 1, Modifier.weight(1f)) { device = 1 }
+            }
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    device == 1 -> SamsungContent(vm)
+                    state is ConnState.Connected -> RemoteContent(vm)
+                    else -> ConnectContent(vm)
+                }
+            }
         }
     }
 
@@ -222,7 +253,7 @@ private fun ConnectContent(vm: RemoteViewModel) {
 
 @Composable
 private fun RemoteContent(vm: RemoteViewModel) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab) {
             listOf("Tasten", "Touchpad", "Apps").forEachIndexed { i, title ->
@@ -230,21 +261,34 @@ private fun RemoteContent(vm: RemoteViewModel) {
             }
         }
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Obere Reihe: immer sichtbar
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                RoundKey(Icons.Filled.PowerSettingsNew, "Power", tint = Color(0xFFFF5252)) { vm.key(K.POWER) }
-                RoundKey(Icons.Filled.Settings, "Einstellungen") { vm.openSettings() }
-            }
             when (tab) {
-                0 -> ButtonsPanel(vm)
-                1 -> TouchpadPanel(vm, Modifier.weight(1f))
-                else -> AppsPanel(vm, Modifier.weight(1f))
+                0 -> Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) { ButtonsPanel(vm) }
+                1 -> {
+                    TopRow(vm)
+                    TouchpadPanel(vm, Modifier.weight(1f))
+                }
+                else -> {
+                    TopRow(vm)
+                    AppsPanel(vm, Modifier.weight(1f))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun TopRow(vm: RemoteViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        RoundKey(Icons.Filled.PowerSettingsNew, "Power", tint = Color(0xFFFF5252)) { vm.key(K.POWER) }
+        RoundKey(Icons.Filled.Settings, "Einstellungen") { vm.openSettings() }
     }
 }
 
@@ -258,52 +302,209 @@ private fun NavRow(vm: RemoteViewModel) {
 }
 
 @Composable
+private fun VolumeRow(vm: RemoteViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.volumeDown() }
+        RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { vm.mute() }
+        RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { vm.volumeUp() }
+    }
+}
+
+@Composable
 private fun MediaRows(vm: RemoteViewModel) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         RoundKey(Icons.Filled.FastRewind, "Zurückspulen", repeat = true) { vm.key(K.REWIND) }
         RoundKey(Icons.Filled.PlayArrow, "Play/Pause") { vm.key(K.PLAY_PAUSE) }
         RoundKey(Icons.Filled.FastForward, "Vorspulen", repeat = true) { vm.key(K.FAST_FORWARD) }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.key(K.VOL_DOWN) }
-        RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { vm.key(K.MUTE) }
-        RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { vm.key(K.VOL_UP) }
+    VolumeRow(vm)
+}
+
+/** Schnellzugriff: YouTube, Netflix, Prime Video */
+@Composable
+private fun QuickAppsRow(vm: RemoteViewModel) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuickAppButton("YouTube", Color(0xFFE53935), Modifier.weight(1f)) {
+            vm.quickLaunch(
+                "YouTube",
+                listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv", "com.amazon.firetv.youtube.tv")
+            )
+        }
+        QuickAppButton("Netflix", Color(0xFFB71C1C), Modifier.weight(1f)) {
+            vm.quickLaunch("Netflix", listOf("com.netflix.ninja"))
+        }
+        QuickAppButton("Prime", Color(0xFF1E88E5), Modifier.weight(1f)) {
+            vm.quickLaunch(
+                "Prime Video",
+                listOf("com.amazon.firebat", "com.amazon.avod", "com.amazon.amazonvideo.livingroom")
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickAppButton(label: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    PressKey(
+        modifier.height(52.dp), RoundedCornerShape(26.dp),
+        background = color,
+        onAction = onClick
+    ) {
+        Text(label, color = Color.White, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun ButtonsPanel(vm: RemoteViewModel) {
+    TopRow(vm)
     NavRow(vm)
-    DPad(vm)
+    DPad(
+        onUp = { vm.key(K.UP) }, onDown = { vm.key(K.DOWN) },
+        onLeft = { vm.key(K.LEFT) }, onRight = { vm.key(K.RIGHT) },
+        onOk = { vm.key(K.OK) }
+    )
     MediaRows(vm)
+    QuickAppsRow(vm)
 }
 
 @Composable
-private fun DPad(vm: RemoteViewModel) {
+private fun DPad(
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onLeft: () -> Unit,
+    onRight: () -> Unit,
+    onOk: () -> Unit
+) {
     Box(
-        Modifier.size(250.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+        Modifier.size(230.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        val arrow = Modifier.size(72.dp)
-        PressKey(arrow.align(Alignment.TopCenter), CircleShape, repeat = true, onAction = { vm.key(K.UP) }) {
+        val arrow = Modifier.size(68.dp)
+        PressKey(arrow.align(Alignment.TopCenter), CircleShape, repeat = true, onAction = onUp) {
             Icon(Icons.Filled.KeyboardArrowUp, "Hoch", Modifier.size(40.dp))
         }
-        PressKey(arrow.align(Alignment.BottomCenter), CircleShape, repeat = true, onAction = { vm.key(K.DOWN) }) {
+        PressKey(arrow.align(Alignment.BottomCenter), CircleShape, repeat = true, onAction = onDown) {
             Icon(Icons.Filled.KeyboardArrowDown, "Runter", Modifier.size(40.dp))
         }
-        PressKey(arrow.align(Alignment.CenterStart), CircleShape, repeat = true, onAction = { vm.key(K.LEFT) }) {
+        PressKey(arrow.align(Alignment.CenterStart), CircleShape, repeat = true, onAction = onLeft) {
             Icon(Icons.Filled.KeyboardArrowLeft, "Links", Modifier.size(40.dp))
         }
-        PressKey(arrow.align(Alignment.CenterEnd), CircleShape, repeat = true, onAction = { vm.key(K.RIGHT) }) {
+        PressKey(arrow.align(Alignment.CenterEnd), CircleShape, repeat = true, onAction = onRight) {
             Icon(Icons.Filled.KeyboardArrowRight, "Rechts", Modifier.size(40.dp))
         }
         PressKey(
-            Modifier.size(96.dp), CircleShape,
+            Modifier.size(90.dp), CircleShape,
             background = MaterialTheme.colorScheme.primary,
-            onAction = { vm.key(K.OK) }
+            onAction = onOk
         ) {
             Text("OK", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/* ---------------------------- Samsung TV (Infrarot) ---------------------------- */
+
+@Composable
+private fun SamsungContent(vm: RemoteViewModel) {
+    val C = SamsungIr.Codes
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (!vm.irAvailable) {
+            Card(Modifier.fillMaxWidth()) {
+                Text(
+                    "Dieses Handy hat keinen Infrarot-Sender. Die Samsung-Steuerung funktioniert nur mit IR (z. B. Xiaomi/Redmi/Poco).",
+                    Modifier.padding(16.dp)
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.Filled.PowerSettingsNew, "TV an/aus", tint = Color(0xFF4CAF50)) { vm.tv(C.POWER) }
+            RoundKey(Icons.AutoMirrored.Filled.Input, "Quelle") { vm.tv(C.SOURCE) }
+            RoundKey(Icons.Filled.Menu, "Menü") { vm.tv(C.MENU) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.Filled.Home, "Smart Hub") { vm.tv(C.HOME) }
+            RoundKey(Icons.Filled.Close, "Exit") { vm.tv(C.EXIT) }
+            RoundKey(Icons.AutoMirrored.Filled.Undo, "Zurück") { vm.tv(C.RETURN) }
+        }
+        DPad(
+            onUp = { vm.tv(C.UP) }, onDown = { vm.tv(C.DOWN) },
+            onLeft = { vm.tv(C.LEFT) }, onRight = { vm.tv(C.RIGHT) },
+            onOk = { vm.tv(C.OK) }
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VerticalPill("CH", Icons.Filled.KeyboardArrowUp, Icons.Filled.KeyboardArrowDown,
+                onTop = { vm.tv(C.CH_UP) }, onBottom = { vm.tv(C.CH_DOWN) })
+            RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { vm.tv(C.MUTE) }
+            VerticalPill("VOL", Icons.Filled.Add, Icons.Filled.Remove,
+                onTop = { vm.tv(C.VOL_UP) }, onBottom = { vm.tv(C.VOL_DOWN) })
+        }
+        if (vm.irAvailable) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Lautstärke-Tasten im Fire-TV-Bereich steuern den Samsung-TV",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Switch(checked = vm.volumeViaTv, onCheckedChange = { vm.setVolumeViaTvEnabled(it) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerticalPill(
+    label: String,
+    topIcon: ImageVector,
+    bottomIcon: ImageVector,
+    onTop: () -> Unit,
+    onBottom: () -> Unit
+) {
+    Column(
+        Modifier.width(64.dp).clip(RoundedCornerShape(32.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        PressKey(Modifier.size(64.dp), CircleShape, repeat = true, onAction = onTop) {
+            Icon(topIcon, "$label hoch", Modifier.size(28.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        PressKey(Modifier.size(64.dp), CircleShape, repeat = true, onAction = onBottom) {
+            Icon(bottomIcon, "$label runter", Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun DeviceChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(bg).clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = fg)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = fg, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -356,9 +557,9 @@ private fun TouchpadPanel(vm: RemoteViewModel, modifier: Modifier) {
     }
     NavRow(vm)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.key(K.VOL_DOWN) }
+        RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.volumeDown() }
         RoundKey(Icons.Filled.PlayArrow, "Play/Pause") { vm.key(K.PLAY_PAUSE) }
-        RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { vm.key(K.VOL_UP) }
+        RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { vm.volumeUp() }
     }
 }
 
@@ -457,7 +658,7 @@ private fun RoundKey(
     onClick: () -> Unit
 ) {
     PressKey(
-        Modifier.size(64.dp).aspectRatio(1f), CircleShape,
+        Modifier.size(60.dp).aspectRatio(1f), CircleShape,
         background = MaterialTheme.colorScheme.surfaceVariant,
         repeat = repeat, onAction = onClick
     ) {

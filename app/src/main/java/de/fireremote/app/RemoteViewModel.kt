@@ -2,6 +2,7 @@ package de.fireremote.app
 
 import android.app.Application
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,48 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun openSettings() = send { controller.openSettings() }
     fun launchApp(pkg: String) = send { controller.launch(pkg) }
 
+    /* ---------- Schnellzugriff ---------- */
+
+    fun quickLaunch(name: String, candidates: List<String>) {
+        if (state !is ConnState.Connected) return
+        viewModelScope.launch(adb) {
+            try {
+                val ok = controller.launchFirst(candidates)
+                if (!ok) withContext(Dispatchers.Main) {
+                    Toast.makeText(getApplication(), "$name ist auf dem Fire TV nicht installiert", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Throwable) {
+                withContext(Dispatchers.Main) {
+                    state = ConnState.Error("Verbindung verloren: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    /* ---------- Samsung-TV (Infrarot) ---------- */
+
+    private val ir = SamsungIr(app)
+    private val irExecutor = Executors.newSingleThreadExecutor()
+    private val irDispatcher = irExecutor.asCoroutineDispatcher()
+    val irAvailable = ir.available
+
+    /** Lautstärke/Stumm im Fire-TV-Tab über den Samsung-TV (IR) statt über den Stick. */
+    var volumeViaTv by mutableStateOf(prefs.getBoolean("volumeViaTv", irAvailable))
+        private set
+
+    fun setVolumeViaTvEnabled(enabled: Boolean) {
+        volumeViaTv = enabled
+        prefs.edit().putBoolean("volumeViaTv", enabled).apply()
+    }
+
+    fun tv(code: Long) {
+        viewModelScope.launch(irDispatcher) { runCatching { ir.send(code) } }
+    }
+
+    fun volumeUp() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_UP) else key(FireTvController.VOL_UP)
+    fun volumeDown() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_DOWN) else key(FireTvController.VOL_DOWN)
+    fun mute() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.MUTE) else key(FireTvController.MUTE)
+
     fun loadApps() {
         if (state !is ConnState.Connected) return
         viewModelScope.launch {
@@ -109,5 +152,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         controller.disconnect()
         executor.shutdown()
+        irExecutor.shutdown()
     }
 }
