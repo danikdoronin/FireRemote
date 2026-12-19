@@ -85,6 +85,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -598,7 +600,14 @@ private fun TouchpadPanel(vm: RemoteViewModel, modifier: Modifier) {
             style = MaterialTheme.typography.bodyLarge
         )
     }
-    NavRow(vm)
+    var showKeyboard by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        RoundKey(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { vm.key(K.BACK) }
+        RoundKey(Icons.Filled.Home, "Home") { vm.key(K.HOME) }
+        RoundKey(Icons.Filled.Keyboard, "Tastatur", tint = MaterialTheme.colorScheme.primary) { showKeyboard = true }
+        RoundKey(Icons.Filled.Menu, "Menü") { vm.key(K.MENU) }
+    }
+    if (showKeyboard) KeyboardDialog(vm) { showKeyboard = false }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.volumeDown() }
         RoundKey(Icons.Filled.PlayArrow, "Play/Pause") { vm.key(K.PLAY_PAUSE) }
@@ -659,6 +668,11 @@ private fun prettyName(pkg: String): String =
 @Composable
 private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(200)
+        runCatching { focus.requestFocus() }   // Handy-Tastatur sofort öffnen
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Text an TV senden") },
@@ -671,7 +685,7 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
                     placeholder = { Text("z. B. Suchbegriff") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { vm.text(text); text = "" }),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
                 )
                 Text(
                     "Zuerst auf dem TV ein Suchfeld auswählen. Umlaute werden nicht unterstützt.",
