@@ -219,30 +219,35 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /* ---------- Samsung-TV (Infrarot) ---------- */
+    /* ---------- Fernseher per Infrarot (Samsung, LG) ---------- */
 
-    private val ir = SamsungIr(app)
+    private val ir = IrTv(app)
     private val irExecutor = Executors.newSingleThreadExecutor()
     private val irDispatcher = irExecutor.asCoroutineDispatcher()
     val irAvailable = ir.available
 
-    /** Lautstärke/Stumm im Fire-TV-Tab über den Samsung-TV (IR) statt über den Stick. */
-    var volumeViaTv by mutableStateOf(prefs.getBoolean("volumeViaTv", irAvailable))
+    /** Welcher TV bekommt Power/Lautstärke/Stumm aus dem Fire-TV-Bereich (null = der Stick selbst). */
+    var linkedTv by mutableStateOf(
+        prefs.getString("linkedTv", null)?.let { n -> TvBrand.entries.firstOrNull { it.name == n } }
+            ?: if (prefs.getBoolean("volumeViaTv", irAvailable)) TvBrand.SAMSUNG else null
+    )
         private set
 
-    fun setVolumeViaTvEnabled(enabled: Boolean) {
-        volumeViaTv = enabled
-        prefs.edit().putBoolean("volumeViaTv", enabled).apply()
+    fun setLinked(brand: TvBrand, enabled: Boolean) {
+        linkedTv = if (enabled) brand else if (linkedTv == brand) null else linkedTv
+        prefs.edit().putString("linkedTv", linkedTv?.name ?: "NONE").apply()
     }
 
-    fun tv(code: Long) {
-        viewModelScope.launch(irDispatcher) { runCatching { ir.send(code) } }
+    fun tv(brand: TvBrand, code: Long) {
+        viewModelScope.launch(irDispatcher) { runCatching { ir.send(brand, code) } }
     }
 
-    fun volumeUp() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_UP) else key(FireTvController.VOL_UP)
-    fun volumeDown() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.VOL_DOWN) else key(FireTvController.VOL_DOWN)
-    fun power() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.POWER) else key(FireTvController.POWER)
-    fun mute() = if (volumeViaTv && irAvailable) tv(SamsungIr.Codes.MUTE) else key(FireTvController.MUTE)
+    private fun linked(): TvBrand? = linkedTv.takeIf { irAvailable }
+
+    fun volumeUp() = linked()?.let { tv(it, it.codes.volUp) } ?: key(FireTvController.VOL_UP)
+    fun volumeDown() = linked()?.let { tv(it, it.codes.volDown) } ?: key(FireTvController.VOL_DOWN)
+    fun power() = linked()?.let { tv(it, it.codes.power) } ?: key(FireTvController.POWER)
+    fun mute() = linked()?.let { tv(it, it.codes.mute) } ?: key(FireTvController.MUTE)
 
     /* ---------- Suche im WLAN ---------- */
 

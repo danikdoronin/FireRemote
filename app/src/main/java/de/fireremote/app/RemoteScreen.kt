@@ -109,7 +109,7 @@ import de.fireremote.app.FireTvController.Keys as K
 @Composable
 fun AppRoot(vm: RemoteViewModel) {
     var showKeyboard by remember { mutableStateOf(false) }
-    var device by rememberSaveable { mutableIntStateOf(0) }   // 0 = Fire TV, 1 = Samsung TV
+    var device by rememberSaveable { mutableIntStateOf(0) }   // 0 = Fire TV, 1 = Samsung, 2 = LG
     val state = vm.state
 
     Scaffold(
@@ -131,7 +131,7 @@ fun AppRoot(vm: RemoteViewModel) {
                             )
                         } else {
                             Text(
-                                if (vm.irAvailable) "Samsung TV · Infrarot" else "Kein Infrarot-Sender",
+                                if (vm.irAvailable) "${if (device == 2) "LG" else "Samsung"} TV · Infrarot" else "Kein Infrarot-Sender",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (vm.irAvailable) MaterialTheme.colorScheme.primary else Color.Gray
                             )
@@ -158,11 +158,13 @@ fun AppRoot(vm: RemoteViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DeviceChip("Fire TV", Icons.Filled.Tv, device == 0, Modifier.weight(1f)) { device = 0 }
-                DeviceChip("Samsung TV", Icons.Filled.SettingsRemote, device == 1, Modifier.weight(1f)) { device = 1 }
+                DeviceChip("Samsung", Icons.Filled.SettingsRemote, device == 1, Modifier.weight(1f)) { device = 1 }
+                DeviceChip("LG", Icons.Filled.SettingsRemote, device == 2, Modifier.weight(1f)) { device = 2 }
             }
             Box(Modifier.fillMaxSize()) {
                 when {
-                    device == 1 -> SamsungContent(vm)
+                    device == 1 -> TvContent(vm, TvBrand.SAMSUNG)
+                    device == 2 -> TvContent(vm, TvBrand.LG)
                     state is ConnState.Connected -> RemoteContent(vm)
                     else -> ConnectContent(vm)
                 }
@@ -447,11 +449,12 @@ private fun DPad(
     }
 }
 
-/* ---------------------------- Samsung TV (Infrarot) ---------------------------- */
+/* ---------------------------- Fernseher per Infrarot (Samsung, LG) ---------------------------- */
 
 @Composable
-private fun SamsungContent(vm: RemoteViewModel) {
-    val C = SamsungIr.Codes
+private fun TvContent(vm: RemoteViewModel, brand: TvBrand) {
+    val c = brand.codes
+    val send: (Long) -> Unit = { vm.tv(brand, it) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -461,25 +464,25 @@ private fun SamsungContent(vm: RemoteViewModel) {
         if (!vm.irAvailable) {
             Card(Modifier.fillMaxWidth()) {
                 Text(
-                    "Dieses Handy hat keinen Infrarot-Sender. Die Samsung-Steuerung funktioniert nur mit IR (z. B. Xiaomi/Redmi/Poco).",
+                    "Dieses Handy hat keinen Infrarot-Sender. Die TV-Steuerung funktioniert nur mit IR (z. B. Xiaomi/Redmi/Poco).",
                     Modifier.padding(16.dp)
                 )
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RoundKey(Icons.Filled.PowerSettingsNew, "TV an/aus", tint = Color(0xFF4CAF50)) { vm.tv(C.POWER) }
-            RoundKey(Icons.AutoMirrored.Filled.Input, "Quelle") { vm.tv(C.SOURCE) }
-            RoundKey(Icons.Filled.Menu, "Menü") { vm.tv(C.MENU) }
+            RoundKey(Icons.Filled.PowerSettingsNew, "TV an/aus", tint = Color(0xFF4CAF50)) { send(c.power) }
+            RoundKey(Icons.AutoMirrored.Filled.Input, "Quelle") { send(c.source) }
+            RoundKey(if (brand == TvBrand.LG) Icons.Filled.Settings else Icons.Filled.Menu, "Menü") { send(c.menu) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RoundKey(Icons.Filled.Home, "Smart Hub") { vm.tv(C.HOME) }
-            RoundKey(Icons.Filled.Close, "Exit") { vm.tv(C.EXIT) }
-            RoundKey(Icons.AutoMirrored.Filled.Undo, "Zurück") { vm.tv(C.RETURN) }
+            RoundKey(Icons.Filled.Home, "Home") { send(c.home) }
+            RoundKey(Icons.Filled.Close, "Exit") { send(c.exit) }
+            RoundKey(Icons.AutoMirrored.Filled.Undo, "Zurück") { send(c.back) }
         }
         DPad(
-            onUp = { vm.tv(C.UP) }, onDown = { vm.tv(C.DOWN) },
-            onLeft = { vm.tv(C.LEFT) }, onRight = { vm.tv(C.RIGHT) },
-            onOk = { vm.tv(C.OK) }
+            onUp = { send(c.up) }, onDown = { send(c.down) },
+            onLeft = { send(c.left) }, onRight = { send(c.right) },
+            onOk = { send(c.ok) }
         )
         Row(
             Modifier.fillMaxWidth(),
@@ -487,10 +490,10 @@ private fun SamsungContent(vm: RemoteViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             VerticalPill("CH", Icons.Filled.KeyboardArrowUp, Icons.Filled.KeyboardArrowDown,
-                onTop = { vm.tv(C.CH_UP) }, onBottom = { vm.tv(C.CH_DOWN) })
-            RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { vm.tv(C.MUTE) }
+                onTop = { send(c.chUp) }, onBottom = { send(c.chDown) })
+            RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { send(c.mute) }
             VerticalPill("VOL", Icons.Filled.Add, Icons.Filled.Remove,
-                onTop = { vm.tv(C.VOL_UP) }, onBottom = { vm.tv(C.VOL_DOWN) })
+                onTop = { send(c.volUp) }, onBottom = { send(c.volDown) })
         }
         if (vm.irAvailable) {
             Row(
@@ -500,11 +503,11 @@ private fun SamsungContent(vm: RemoteViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Power-, Lautstärke- und Stumm-Taste im Fire-TV-Bereich steuern den Samsung-TV",
+                    "Power-, Lautstärke- und Stumm-Taste im Fire-TV-Bereich steuern den ${brand.label}",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Switch(checked = vm.volumeViaTv, onCheckedChange = { vm.setVolumeViaTvEnabled(it) })
+                Switch(checked = vm.linkedTv == brand, onCheckedChange = { vm.setLinked(brand, it) })
             }
         }
     }
