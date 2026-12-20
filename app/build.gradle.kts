@@ -12,8 +12,8 @@ android {
         applicationId = "de.fireremote.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.1"
+        versionCode = 13
+        versionName = "2.2"
     }
 
     signingConfigs {
@@ -63,6 +63,9 @@ dependencies {
         exclude(group = "org.apiguardian")
         exclude(group = "junit")
     }
+
+    // WebSocket-Verbindung zum LG-Fernseher
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")

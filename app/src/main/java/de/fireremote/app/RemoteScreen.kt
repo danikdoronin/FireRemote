@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.FastForward
@@ -131,7 +133,11 @@ fun AppRoot(vm: RemoteViewModel) {
                             )
                         } else {
                             Text(
-                                if (vm.irAvailable) "${if (device == 2) "LG" else "Samsung"} TV · Infrarot" else "Kein Infrarot-Sender",
+                                when {
+                                    device == 2 && vm.lgState is LgState.Connected -> "LG TV · Infrarot + WLAN"
+                                    vm.irAvailable -> "${if (device == 2) "LG" else "Samsung"} TV · Infrarot"
+                                    else -> "Kein Infrarot-Sender"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (vm.irAvailable) MaterialTheme.colorScheme.primary else Color.Gray
                             )
@@ -139,6 +145,11 @@ fun AppRoot(vm: RemoteViewModel) {
                     }
                 },
                 actions = {
+                    if (device == 2 && vm.lgState is LgState.Connected) {
+                        IconButton(onClick = { showKeyboard = true }) {
+                            Icon(Icons.Filled.Keyboard, "Tastatur")
+                        }
+                    }
                     if (device == 0 && state is ConnState.Connected) {
                         IconButton(onClick = { showKeyboard = true }) {
                             Icon(Icons.Filled.Keyboard, "Tastatur")
@@ -172,7 +183,10 @@ fun AppRoot(vm: RemoteViewModel) {
         }
     }
 
-    if (showKeyboard) KeyboardDialog(vm) { showKeyboard = false }
+    if (showKeyboard) {
+        if (device == 2) LgKeyboardDialog(vm) { showKeyboard = false }
+        else KeyboardDialog(vm) { showKeyboard = false }
+    }
 }
 
 /* ---------------------------- Verbinden ---------------------------- */
@@ -460,7 +474,10 @@ private fun TvContent(vm: RemoteViewModel, brand: TvBrand) {
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
             }
         }
-        if (tab == 0) TvButtons(vm, brand) else TvTouchpad(vm, brand)
+        if (brand == TvBrand.LG) LgWlanBar(vm)
+        if (tab == 0) TvButtons(vm, brand)
+        else if (brand == TvBrand.LG && vm.lgState is LgState.Connected) LgMousepad(vm)
+        else TvTouchpad(vm, brand)
     }
 }
 
@@ -733,13 +750,208 @@ private fun SwipePad(
     }
 }
 
+/* ---------------------------- LG über WLAN ---------------------------- */
+
+@Composable
+private fun LgWlanBar(vm: RemoteViewModel) {
+    var showConnect by remember { mutableStateOf(false) }
+    val st = vm.lgState
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.Wifi, null, Modifier.size(20.dp),
+            tint = if (st is LgState.Connected) MaterialTheme.colorScheme.primary else Color.Gray
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            when (st) {
+                is LgState.Connected -> "WLAN verbunden: Tastatur & Maus bereit"
+                is LgState.Connecting -> if (st.prompt) "Am Fernseher „Zulassen“ wählen …" else "Verbinde …"
+                is LgState.Error -> st.message
+                LgState.Disconnected -> "WLAN: für Tastatur & Mauszeiger"
+            },
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (st is LgState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        when (st) {
+            is LgState.Connected -> TextButton(onClick = { vm.lgDisconnect() }) { Text("Trennen") }
+            is LgState.Connecting -> CircularProgressIndicator(Modifier.size(20.dp).padding(end = 6.dp), strokeWidth = 2.dp)
+            else -> TextButton(onClick = { showConnect = true }) { Text("Verbinden") }
+        }
+    }
+    if (showConnect) LgConnectDialog(vm) { showConnect = false }
+}
+
+@Composable
+private fun LgConnectDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("LG über WLAN verbinden") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "LG einschalten (Handy im selben WLAN). Beim ersten Mal fragt der Fernseher, ob er die Verbindung zulassen soll – mit der Fernbedienung bestätigen.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = vm.lgHost,
+                    onValueChange = { vm.lgHost = it },
+                    label = { Text("IP-Adresse des LG") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(onClick = { vm.lgScan() }, enabled = !vm.lgScanning, modifier = Modifier.fillMaxWidth()) {
+                    if (vm.lgScanning) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Suche …")
+                    } else Text("LG im WLAN suchen")
+                }
+                vm.lgFound.forEach { ip ->
+                    Card(Modifier.fillMaxWidth().clickable { vm.lgHost = ip; vm.lgConnect(ip); onDismiss() }) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Tv, null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(ip)
+                        }
+                    }
+                }
+                Text(
+                    "IP-Adresse am LG: Einstellungen → Allgemein → Netzwerk → WLAN → Erweitert.",
+                    style = MaterialTheme.typography.bodySmall, color = Color.Gray
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { vm.lgConnect(); onDismiss() }, enabled = vm.lgHost.isNotBlank()) { Text("Verbinden") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
+/** Echtes Touchpad: Finger bewegen = Mauszeiger, tippen = klicken, rechter Streifen = scrollen. */
+@Composable
+private fun LgMousepad(vm: RemoteViewModel) {
+    val c = TvBrand.LG.codes
+    var showKeyboard by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.weight(1f).fillMaxSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.lgClick()
+                        })
+                    }
+                    .pointerInput(Unit) {
+                        val factor = 1.0f   // Handy-Pixel -> Zeiger-Schritte
+                        var restX = 0f
+                        var restY = 0f
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            restX += drag.x * factor
+                            restY += drag.y * factor
+                            val dx = restX.toInt()
+                            val dy = restY.toInt()
+                            if (dx != 0 || dy != 0) {
+                                vm.lgMove(dx, dy)
+                                restX -= dx
+                                restY -= dy
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Finger bewegen = Zeiger\nTippen = Klick", color = Color.Gray, style = MaterialTheme.typography.bodyLarge)
+            }
+            // Scroll-Streifen
+            Box(
+                Modifier.width(52.dp).fillMaxSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .pointerInput(Unit) {
+                        val step = 24.dp.toPx()
+                        var acc = 0f
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            acc += drag.y
+                            if (abs(acc) >= step) {
+                                vm.lgScroll(if (acc > 0) 1 else -1)
+                                acc = 0f
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.UnfoldMore, "Scrollen", tint = Color.Gray)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.AutoMirrored.Filled.Undo, "Zurück") { vm.tv(TvBrand.LG, c.back) }
+            RoundKey(Icons.Filled.Home, "Home") { vm.tv(TvBrand.LG, c.home) }
+            RoundKey(Icons.Filled.Keyboard, "Tastatur", tint = MaterialTheme.colorScheme.primary) { showKeyboard = true }
+            RoundKey(Icons.Filled.Close, "Exit") { vm.tv(TvBrand.LG, c.exit) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { vm.tv(TvBrand.LG, c.volDown) }
+            RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { vm.tv(TvBrand.LG, c.mute) }
+            RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { vm.tv(TvBrand.LG, c.volUp) }
+        }
+    }
+    if (showKeyboard) LgKeyboardDialog(vm) { showKeyboard = false }
+}
+
 /* ---------------------------- Tastatur ---------------------------- */
 
 @Composable
 private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
-    // Live-Tastatur: jede Änderung im Feld wird sofort an den Fire TV geschickt
-    var text by remember { mutableStateOf("") }
     val pinMode = (vm.state as? ConnState.Connected)?.mode == Mode.PIN
+    LiveKeyboardDialog(
+        onText = { vm.text(it) },
+        onDelete = { n -> repeat(n) { vm.key(K.DEL) } },
+        onEnter = { vm.key(K.ENTER) },
+        note = "Zuerst auf dem TV ein Suchfeld auswählen – jeder Buchstabe erscheint sofort auf dem TV." +
+            if (pinMode) " Löschen geht im PIN-Modus nur über die TV-Tastatur." else "",
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun LgKeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
+    LiveKeyboardDialog(
+        onText = { vm.lgText(it) },
+        onDelete = { vm.lgDelete(it) },
+        onEnter = { vm.lgEnter() },
+        note = "Zuerst auf dem LG ein Eingabefeld auswählen – jeder Buchstabe erscheint sofort auf dem TV.",
+        onDismiss = onDismiss
+    )
+}
+
+/** Live-Tastatur: jede Änderung im Feld wird sofort an den Fernseher geschickt. */
+@Composable
+private fun LiveKeyboardDialog(
+    onText: (String) -> Unit,
+    onDelete: (Int) -> Unit,
+    onEnter: () -> Unit,
+    note: String,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         delay(200)
@@ -756,8 +968,8 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
                         val prefix = text.commonPrefixWith(new).length
                         val removed = text.length - prefix
                         val added = new.substring(prefix)
-                        repeat(removed) { vm.key(K.DEL) }
-                        if (added.isNotEmpty()) vm.text(added)
+                        if (removed > 0) onDelete(removed)
+                        if (added.isNotEmpty()) onText(added)
                         text = new
                     },
                     singleLine = true,
@@ -767,22 +979,18 @@ private fun KeyboardDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
                         capitalization = KeyboardCapitalization.None,
                         imeAction = ImeAction.Search
                     ),
-                    keyboardActions = KeyboardActions(onSearch = { vm.key(K.ENTER) }),
+                    keyboardActions = KeyboardActions(onSearch = { onEnter() }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus)
                 )
-                Text(
-                    "Zuerst auf dem TV ein Suchfeld auswählen – jeder Buchstabe erscheint sofort auf dem TV." +
-                        if (pinMode) " Löschen geht im PIN-Modus nur über die TV-Tastatur." else "",
-                    style = MaterialTheme.typography.bodySmall, color = Color.Gray
-                )
+                Text(note, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = {
-                        vm.key(K.DEL)
+                        onDelete(1)
                         text = text.dropLast(1)
                     }) {
                         Icon(Icons.AutoMirrored.Filled.Backspace, "Löschen")
                     }
-                    OutlinedButton(onClick = { vm.key(K.ENTER) }) {
+                    OutlinedButton(onClick = onEnter) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardReturn, "Enter")
                     }
                 }

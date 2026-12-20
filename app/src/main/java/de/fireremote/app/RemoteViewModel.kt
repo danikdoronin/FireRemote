@@ -21,6 +21,13 @@ import java.util.concurrent.atomic.AtomicInteger
 /** PIN = wie BoostVision / offizielle App (kein ADB nötig), ADB = über Entwickleroptionen. */
 enum class Mode { PIN, ADB }
 
+sealed interface LgState {
+    data object Disconnected : LgState
+    data class Connecting(val prompt: Boolean) : LgState
+    data class Connected(val name: String) : LgState
+    data class Error(val message: String) : LgState
+}
+
 sealed interface ConnState {
     data object Disconnected : ConnState
     data object Connecting : ConnState
@@ -96,6 +103,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /** App kommt in den Vordergrund (oder startet): ggf. still neu verbinden. */
     fun onAppForeground() {
+        if (lgState is LgState.Disconnected || lgState is LgState.Error) lgAutoConnect()
         if (state is ConnState.Disconnected || state is ConnState.Error) autoReconnect()
     }
 
@@ -249,6 +257,111 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun power() = linked()?.let { tv(it, it.codes.power) } ?: key(FireTvController.POWER)
     fun mute() = linked()?.let { tv(it, it.codes.mute) } ?: key(FireTvController.MUTE)
 
+    /* ---------- LG-Fernseher über WLAN (Tastatur + Mauszeiger) ---------- */
+
+    private val lg = LgWebOsClient(prefs).also { client ->
+        client.onDisconnect = {
+            viewModelScope.launch(Dispatchers.Main) {
+                if (lgState is LgState.Connected) {
+                    lgState = LgState.Error("Verbindung zum LG getrennt")
+                    lgAutoConnect()
+                }
+            }
+        }
+    }
+    var lgHost by mutableStateOf(prefs.getString("lg_host", "") ?: "")
+    var lgState by mutableStateOf<LgState>(LgState.Disconnected)
+        private set
+    var lgScanning by mutableStateOf(false)
+        private set
+    val lgFound = mutableStateListOf<String>()
+    private var lgJob: Job? = null
+    private var lgUserDisconnected = false
+
+    fun lgConnect(target: String = lgHost) {
+        val t = target.trim()
+        if (t.isEmpty()) return
+        lgHost = t
+        prefs.edit().putString("lg_host", t).apply()
+        lgUserDisconnected = false
+        lgJob?.cancel()
+        lgJob = viewModelScope.launch { lgState = lgDoConnect(t) }
+    }
+
+    private suspend fun lgDoConnect(t: String): LgState {
+        lgState = LgState.Connecting(prompt = false)
+        return try {
+            val name = withContext(Dispatchers.IO) {
+                lg.connect(t) {
+                    viewModelScope.launch(Dispatchers.Main) { lgState = LgState.Connecting(prompt = true) }
+                }
+            }
+            LgState.Connected(name)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            LgState.Error(
+                when (e) {
+                    is java.net.ConnectException -> "LG nicht erreichbar – ist er an und im selben WLAN?"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+            )
+        }
+    }
+
+    fun lgDisconnect() {
+        lgUserDisconnected = true
+        lgJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) { lg.disconnect() }
+        lgState = LgState.Disconnected
+    }
+
+    /** Still neu verbinden – nur, wenn der LG schon einmal zugelassen wurde. */
+    private fun lgAutoConnect() {
+        val h = lgHost.trim()
+        if (h.isEmpty() || lgUserDisconnected || !lg.hasKey(h)) return
+        if (lgJob?.isActive == true) return
+        lgJob = viewModelScope.launch {
+            repeat(3) {
+                val r = lgDoConnect(h)
+                lgState = r
+                if (r is LgState.Connected) return@launch
+                delay(5000)
+            }
+        }
+    }
+
+    fun lgScan() {
+        if (lgScanning) return
+        lgScanning = true
+        lgFound.clear()
+        viewModelScope.launch {
+            try {
+                NetworkScanner.scan(3000) { ip -> withContext(Dispatchers.Main) { if (ip !in lgFound) lgFound.add(ip) } }
+                NetworkScanner.scan(3001) { ip -> withContext(Dispatchers.Main) { if (ip !in lgFound) lgFound.add(ip) } }
+            } finally {
+                lgScanning = false
+            }
+        }
+    }
+
+    private fun lgSend(block: () -> Unit) {
+        if (lgState !is LgState.Connected) return
+        try {
+            block()
+        } catch (e: Throwable) {
+            lgState = LgState.Error("Verbindung zum LG getrennt")
+            lgAutoConnect()
+        }
+    }
+
+    fun lgText(t: String) = lgSend { lg.insertText(t) }
+    fun lgDelete(n: Int) = lgSend { lg.deleteChars(n) }
+    fun lgEnter() = lgSend { lg.enter() }
+    fun lgMove(dx: Int, dy: Int) = lgSend { lg.move(dx, dy) }
+    fun lgClick() = lgSend { lg.click() }
+    fun lgScroll(dy: Int) = lgSend { lg.scroll(dy) }
+
     /* ---------- Suche im WLAN ---------- */
 
     fun scan() {
@@ -309,6 +422,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         adbClient.disconnect()
+        lg.disconnect()
         executor.shutdown()
         irExecutor.shutdown()
     }
