@@ -68,6 +68,14 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
 
     fun hasToken(h: String) = prefs.contains(tokenKey(h))
 
+    /** Schneller Test ohne Wecken: antwortet die PIN-Schnittstelle gerade? */
+    fun probe(h: String): Boolean = try {
+        http("GET", "https://$h:$PORT/v1/FireTV/status", null, emptyMap(), 2500)
+        true
+    } catch (e: IOException) {
+        false
+    }
+
     private fun requestPin() {
         val h = host ?: error("Keine Adresse")
         val (code, _) = withWake {
@@ -210,6 +218,7 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
         val mac = prefs.getString(macKey(h), null)
         val deadline = System.currentTimeMillis() + WAKE_TIMEOUT_MS
         var nextKnock = 0L
+        var sawSilence = false
         while (System.currentTimeMillis() < deadline) {
             val now = System.currentTimeMillis()
             if (now >= nextKnock) {
@@ -224,11 +233,14 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
             } catch (e: ConnectException) {
                 Thread.sleep(250)
             } catch (e: SocketTimeoutException) {
-                // nächster Versuch
+                sawSilence = true   // Port offen, aber keine Antwort -> Schnittstelle hängt
             } catch (e: IOException) {
                 return
             }
         }
+        if (sawSilence) throw ConnectException(
+            "Fire TV antwortet gerade nicht über PIN (passiert oft, während ein Film läuft) – „Über ADB“ nutzen"
+        )
         throw ConnectException(
             "Fire TV schläft tief und ließ sich nicht wecken – einmal eine Taste der Original-Fernbedienung drücken oder „Über ADB“ nutzen"
         )

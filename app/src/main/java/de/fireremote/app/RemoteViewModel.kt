@@ -71,17 +71,38 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         val m = mode
         viewModelScope.launch {
             state = try {
-                val name = withContext(worker) {
-                    if (m == Mode.ADB) adbClient.connect(t)
-                    else pinClient.connect(t).also { runCatching { pinClient.learnMac() } }
+                if (m == Mode.ADB) {
+                    ConnState.Connected(withContext(worker) { adbClient.connect(t) }, t, Mode.ADB)
+                } else {
+                    connectPinOrFallback(t)
                 }
-                ConnState.Connected(name, t, m)
             } catch (e: FireTvPinClient.PairingRequired) {
                 ConnState.NeedPin(t)
             } catch (e: Throwable) {
                 ConnState.Error(friendly(e))
             }
         }
+    }
+
+    /**
+     * PIN-Verbindung. Hängt die PIN-Schnittstelle (z. B. während ein Film läuft),
+     * wird automatisch ADB versucht – falls ADB-Debugging am Fire TV an ist.
+     */
+    private suspend fun connectPinOrFallback(t: String): ConnState {
+        val pinAnswers = pinClient.hasToken(t) && withContext(worker) { pinClient.probe(t) }
+        if (pinClient.hasToken(t) && !pinAnswers) {
+            val adbName = withContext(worker) { runCatching { adbClient.connect(t) }.getOrNull() }
+            if (adbName != null) {
+                notify("PIN-Schnittstelle antwortet nicht – verbunden über ADB")
+                return ConnState.Connected(adbName, t, Mode.ADB)
+            }
+        }
+        val name = withContext(worker) { pinClient.connect(t).also { runCatching { pinClient.learnMac() } } }
+        return ConnState.Connected(name, t, Mode.PIN)
+    }
+
+    private fun notify(msg: String) {
+        Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
     }
 
     fun submitPin(pin: String) {
@@ -199,11 +220,23 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         // Beim Gedrückthalten nicht zu viele Befehle stapeln (sonst "läuft" die Auswahl nach)
         if (droppable && pending.get() >= 2) return
         pending.incrementAndGet()
+        val h = (state as? ConnState.Connected)?.host
         viewModelScope.launch(worker) {
             try {
                 block(m)
             } catch (e: Throwable) {
-                withContext(Dispatchers.Main) { state = ConnState.Error("Verbindung verloren: ${friendly(e)}") }
+                // PIN hängt? Dann still auf ADB umschalten und den Befehl dort wiederholen
+                val switched = m == Mode.PIN && h != null && e !is FireTvPinClient.HttpStatus && runCatching {
+                    val name = adbClient.connect(h)
+                    block(Mode.ADB)
+                    withContext(Dispatchers.Main) {
+                        state = ConnState.Connected(name, h, Mode.ADB)
+                        notify("PIN-Schnittstelle antwortet nicht – weiter über ADB")
+                    }
+                }.isSuccess
+                if (!switched) withContext(Dispatchers.Main) {
+                    state = ConnState.Error("Verbindung verloren: ${friendly(e)}")
+                }
             } finally {
                 pending.decrementAndGet()
             }
