@@ -453,6 +453,51 @@ private fun DPad(
 
 @Composable
 private fun TvContent(vm: RemoteViewModel, brand: TvBrand) {
+    var tab by rememberSaveable(brand) { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = tab) {
+            listOf("Tasten", "Touchpad").forEachIndexed { i, title ->
+                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
+            }
+        }
+        if (tab == 0) TvButtons(vm, brand) else TvTouchpad(vm, brand)
+    }
+}
+
+@Composable
+private fun TvTouchpad(vm: RemoteViewModel, brand: TvBrand) {
+    val c = brand.codes
+    val send: (Long) -> Unit = { vm.tv(brand, it) }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            RoundKey(Icons.Filled.PowerSettingsNew, "TV an/aus", tint = Color(0xFF4CAF50)) { send(c.power) }
+            RoundKey(Icons.AutoMirrored.Filled.Input, "Quelle") { send(c.source) }
+        }
+        SwipePad(
+            Modifier.weight(1f),
+            onUp = { send(c.up) }, onDown = { send(c.down) },
+            onLeft = { send(c.left) }, onRight = { send(c.right) },
+            onOk = { send(c.ok) }
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.AutoMirrored.Filled.Undo, "Zurück") { send(c.back) }
+            RoundKey(Icons.Filled.Home, "Home") { send(c.home) }
+            RoundKey(Icons.Filled.Close, "Exit") { send(c.exit) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            RoundKey(Icons.AutoMirrored.Filled.VolumeDown, "Leiser", repeat = true) { send(c.volDown) }
+            RoundKey(Icons.AutoMirrored.Filled.VolumeOff, "Stumm") { send(c.mute) }
+            RoundKey(Icons.AutoMirrored.Filled.VolumeUp, "Lauter", repeat = true) { send(c.volUp) }
+        }
+    }
+}
+
+@Composable
+private fun TvButtons(vm: RemoteViewModel, brand: TvBrand) {
     val c = brand.codes
     val send: (Long) -> Unit = { vm.tv(brand, it) }
     Column(
@@ -559,51 +604,12 @@ private fun DeviceChip(
 
 @Composable
 private fun TouchpadPanel(vm: RemoteViewModel, modifier: Modifier) {
-    val haptic = LocalHapticFeedback.current
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    vm.key(K.OK)
-                })
-            }
-            .pointerInput(Unit) {
-                // Jede ~60dp Wischstrecke = ein Schritt in die jeweilige Richtung
-                val step = 60.dp.toPx()
-                var acc = Offset.Zero
-                detectDragGestures(
-                    onDragStart = { acc = Offset.Zero },
-                    onDrag = { change, drag ->
-                        change.consume()
-                        acc += drag
-                        val horizontal = abs(acc.x) > abs(acc.y)
-                        val dist = if (horizontal) acc.x else acc.y
-                        if (abs(dist) >= step) {
-                            val code = when {
-                                horizontal && dist > 0 -> K.RIGHT
-                                horizontal -> K.LEFT
-                                dist > 0 -> K.DOWN
-                                else -> K.UP
-                            }
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            vm.key(code)
-                            acc = Offset.Zero
-                        }
-                    }
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            "Wischen zum Navigieren\nTippen = OK",
-            color = Color.Gray,
-            style = MaterialTheme.typography.bodyLarge
-        )
-    }
+    SwipePad(
+        modifier,
+        onUp = { vm.key(K.UP) }, onDown = { vm.key(K.DOWN) },
+        onLeft = { vm.key(K.LEFT) }, onRight = { vm.key(K.RIGHT) },
+        onOk = { vm.key(K.OK) }
+    )
     var showKeyboard by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         RoundKey(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") { vm.key(K.BACK) }
@@ -666,6 +672,66 @@ private val knownApps = mapOf(
 
 private fun prettyName(pkg: String): String =
     knownApps[pkg] ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+
+/** Wischfläche: wischen = Pfeiltasten (je ~60 dp ein Schritt), tippen = OK. */
+@Composable
+private fun SwipePad(
+    modifier: Modifier,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onLeft: () -> Unit,
+    onRight: () -> Unit,
+    onOk: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val up by rememberUpdatedState(onUp)
+    val down by rememberUpdatedState(onDown)
+    val left by rememberUpdatedState(onLeft)
+    val right by rememberUpdatedState(onRight)
+    val ok by rememberUpdatedState(onOk)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    ok()
+                })
+            }
+            .pointerInput(Unit) {
+                val step = 60.dp.toPx()
+                var acc = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { acc = Offset.Zero },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        acc += drag
+                        val horizontal = abs(acc.x) > abs(acc.y)
+                        val dist = if (horizontal) acc.x else acc.y
+                        if (abs(dist) >= step) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            when {
+                                horizontal && dist > 0 -> right()
+                                horizontal -> left()
+                                dist > 0 -> down()
+                                else -> up()
+                            }
+                            acc = Offset.Zero
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "Wischen zum Navigieren\nTippen = OK",
+            color = Color.Gray,
+            style = MaterialTheme.typography.bodyLarge
+        )
+    }
+}
 
 /* ---------------------------- Tastatur ---------------------------- */
 
