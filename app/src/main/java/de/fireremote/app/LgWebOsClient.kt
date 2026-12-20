@@ -32,6 +32,10 @@ class LgWebOsClient(private val prefs: SharedPreferences) {
     @Volatile
     var onDisconnect: (() -> Unit)? = null
 
+    /** Fehlermeldung des Fernsehers zu einem Befehl (z. B. Tastatur nicht erlaubt). */
+    @Volatile
+    var onCommandError: ((String) -> Unit)? = null
+
     @Volatile
     private var main: WebSocket? = null
 
@@ -71,7 +75,21 @@ class LgWebOsClient(private val prefs: SharedPreferences) {
     fun connect(host: String, onPrompt: () -> Unit): String {
         disconnect()
         inbox.clear()
-        val toInbox: (String) -> Unit = { text -> runCatching { inbox.offer(JSONObject(text)) } }
+        val toInbox: (String) -> Unit = { text ->
+            runCatching {
+                val msg = JSONObject(text)
+                val id = msg.optString("id")
+                val failed = msg.optString("type") == "error" ||
+                    msg.optJSONObject("payload")?.optBoolean("returnValue", true) == false
+                if (main != null && failed && (id.startsWith("req_") || id == "ime_kb")) {
+                    val why = msg.optString("error").ifEmpty {
+                        msg.optJSONObject("payload")?.optString("errorText").orEmpty()
+                    }.ifEmpty { "unbekannter Fehler" }
+                    onCommandError?.invoke(why)
+                }
+                inbox.offer(msg)
+            }
+        }
         // Neuere Fernseher: wss auf 3001, ältere: ws auf 3000
         val ws = try {
             open("wss://$host:3001", toInbox)
@@ -116,6 +134,9 @@ class LgWebOsClient(private val prefs: SharedPreferences) {
 
             main = ws
             input = inp
+            // Als Fernbedienungs-Tastatur anmelden – ohne das nimmt der LG keinen Text an
+            send(ws, JSONObject().put("id", "ime_kb").put("type", "subscribe")
+                .put("uri", "ssap://com.webos.service.ime/registerRemoteKeyboard").put("payload", JSONObject()))
             return hello?.optJSONObject("payload")?.optString("modelName")?.takeIf { it.isNotEmpty() }
                 ?.let { "LG $it" } ?: "LG TV"
         } catch (e: Throwable) {

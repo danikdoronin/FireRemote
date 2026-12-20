@@ -260,6 +260,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- LG-Fernseher über WLAN (Tastatur + Mauszeiger) ---------- */
 
     private val lg = LgWebOsClient(prefs).also { client ->
+        client.onCommandError = { why ->
+            viewModelScope.launch(Dispatchers.Main) { notify("LG meldet: $why") }
+        }
         client.onDisconnect = {
             viewModelScope.launch(Dispatchers.Main) {
                 if (lgState is LgState.Connected) {
