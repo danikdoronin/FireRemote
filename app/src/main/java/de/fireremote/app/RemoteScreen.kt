@@ -239,7 +239,7 @@ private fun ConnectContent(vm: RemoteViewModel) {
 
         when (val s = vm.state) {
             ConnState.Connecting -> Text(
-                if (pinMode) "Verbinde … gleich erscheint auf dem Fernseher eine PIN."
+                if (pinMode) "Verbinde … Schläft der Fire TV, wird er geweckt – das kann bis zu 40 Sekunden dauern."
                 else "Verbinde … Beim ersten Mal erscheint auf dem Fernseher „USB-Debugging zulassen?“ – " +
                     "„Immer von diesem Computer zulassen“ anhaken und OK drücken."
             )

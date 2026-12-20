@@ -3,6 +3,9 @@ package de.fireremote.app
 import android.content.SharedPreferences
 import java.io.IOException
 import java.net.ConnectException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -198,23 +201,80 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
         wake(); block()
     }
 
+    /**
+     * Weckt die Fernbedienungs-Schnittstelle wie die offizielle App:
+     * alle ~2,4 s ein DIAL-Weckruf (Port 8009) + Wake-on-LAN, bis Port 8080 antwortet (max. ~40 s).
+     */
     private fun wake() {
         val h = host ?: return
-        runCatching { http("POST", "http://$h:$WAKE_PORT/apps/FireTVRemote", null, emptyMap(), 2500) }
-        val deadline = System.currentTimeMillis() + 3000
+        val mac = prefs.getString(macKey(h), null)
+        val deadline = System.currentTimeMillis() + WAKE_TIMEOUT_MS
+        var nextKnock = 0L
         while (System.currentTimeMillis() < deadline) {
+            val now = System.currentTimeMillis()
+            if (now >= nextKnock) {
+                if (mac != null) runCatching { magicPacket(mac, h) }
+                runCatching { http("POST", "http://$h:$WAKE_PORT/apps/FireTVRemote", null, emptyMap(), 1500) }
+                nextKnock = System.currentTimeMillis() + 2400
+            }
             try {
-                http("GET", "https://$h:$PORT/v1/FireTV/status", null, emptyMap(), 1500)
+                http("GET", "https://$h:$PORT/v1/FireTV/status", null, emptyMap(), 1000)
+                Thread.sleep(300)   // kurz setzen lassen
                 return
             } catch (e: ConnectException) {
                 Thread.sleep(250)
             } catch (e: SocketTimeoutException) {
-                Thread.sleep(250)
+                // nächster Versuch
             } catch (e: IOException) {
                 return
             }
         }
+        throw ConnectException(
+            "Fire TV schläft tief und ließ sich nicht wecken – einmal eine Taste der Original-Fernbedienung drücken oder „Über ADB“ nutzen"
+        )
     }
+
+    /** MAC-Adresse für Wake-on-LAN lernen (Fire TV meldet sie per SSDP als WAKEUP-Header). */
+    fun learnMac() {
+        val h = host ?: return
+        if (prefs.contains(macKey(h))) return
+        val msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n" +
+            "MX: 1\r\nST: ssdp:all\r\n\r\n").toByteArray()
+        val re = Regex("(?im)^WAKEUP:\\s*MAC=([0-9a-f]{2}(?::[0-9a-f]{2}){5})")
+        DatagramSocket().use { sock ->
+            sock.soTimeout = 700
+            sock.send(DatagramPacket(msg, msg.size, InetAddress.getByName(h), 1900))
+            val buf = ByteArray(4096)
+            val end = System.currentTimeMillis() + 2000
+            while (System.currentTimeMillis() < end) {
+                val pkt = DatagramPacket(buf, buf.size)
+                try {
+                    sock.receive(pkt)
+                } catch (e: SocketTimeoutException) {
+                    continue
+                }
+                val mac = re.find(String(pkt.data, 0, pkt.length))?.groupValues?.get(1) ?: continue
+                prefs.edit().putString(macKey(h), mac.lowercase()).apply()
+                return
+            }
+        }
+    }
+
+    private fun magicPacket(mac: String, h: String) {
+        val m = mac.split(':').map { it.toInt(16).toByte() }
+        if (m.size != 6) return
+        val data = ByteArray(6) { 0xFF.toByte() } + ByteArray(96) { m[it % 6] }
+        DatagramSocket().use { sock ->
+            sock.broadcast = true
+            for (target in listOf("255.255.255.255", h.substringBeforeLast('.') + ".255")) {
+                for (port in intArrayOf(9, 7)) {
+                    runCatching { sock.send(DatagramPacket(data, data.size, InetAddress.getByName(target), port)) }
+                }
+            }
+        }
+    }
+
+    private fun macKey(h: String) = "pin_mac_$h"
 
     private fun headers(withToken: Boolean): Map<String, String> = buildMap {
         put("X-Api-Key", API_KEY)
@@ -271,5 +331,6 @@ class FireTvPinClient(private val prefs: SharedPreferences) {
         const val WAKE_PORT = 8009
         const val API_KEY = "0987654321"
         const val KEY_GAP_MS = 220L
+        const val WAKE_TIMEOUT_MS = 40_000L
     }
 }

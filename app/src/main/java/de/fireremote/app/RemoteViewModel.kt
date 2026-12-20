@@ -72,7 +72,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             state = try {
                 val name = withContext(worker) {
-                    if (m == Mode.ADB) adbClient.connect(t) else pinClient.connect(t)
+                    if (m == Mode.ADB) adbClient.connect(t)
+                    else pinClient.connect(t).also { runCatching { pinClient.learnMac() } }
                 }
                 ConnState.Connected(name, t, m)
             } catch (e: FireTvPinClient.PairingRequired) {
@@ -88,7 +89,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         state = ConnState.Connecting
         viewModelScope.launch {
             state = try {
-                val name = withContext(worker) { pinClient.verifyPin(pin) }
+                val name = withContext(worker) {
+                    pinClient.verifyPin(pin).also { runCatching { pinClient.learnMac() } }
+                }
                 ConnState.Connected(name, s.host, Mode.PIN)
             } catch (e: Throwable) {
                 ConnState.Error(friendly(e))
@@ -208,7 +211,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun friendly(e: Throwable): String = when (e) {
-        is java.net.ConnectException -> "Fire TV nicht erreichbar – IP-Adresse und WLAN prüfen"
+        is java.net.ConnectException -> e.message?.takeIf { it.startsWith("Fire TV") }
+            ?: "Fire TV nicht erreichbar – IP-Adresse und WLAN prüfen"
         is java.net.SocketTimeoutException -> "Zeitüberschreitung – ist der Fire TV an?"
         is java.net.NoRouteToHostException -> "Fire TV nicht im Netzwerk gefunden"
         else -> e.message ?: e.javaClass.simpleName
