@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,22 +69,63 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         if (t.isEmpty()) return
         host = t
         prefs.edit().putString("host", t).apply()
+        userDisconnected = false
+        autoJob?.cancel()
         state = ConnState.Connecting
-        val m = mode
-        viewModelScope.launch {
-            state = try {
-                if (m == Mode.ADB) {
-                    ConnState.Connected(withContext(worker) { adbClient.connect(t) }, t, Mode.ADB)
-                } else {
-                    connectPinOrFallback(t)
+        viewModelScope.launch { state = doConnect(t) }
+    }
+
+    private suspend fun doConnect(t: String): ConnState = try {
+        if (mode == Mode.ADB) {
+            ConnState.Connected(withContext(worker) { adbClient.connect(t) }, t, Mode.ADB)
+        } else {
+            connectPinOrFallback(t)
+        }
+    } catch (e: FireTvPinClient.PairingRequired) {
+        ConnState.NeedPin(t)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        ConnState.Error(friendly(e))
+    }
+
+    /* ---------- Automatisch neu verbinden ---------- */
+
+    private var autoJob: Job? = null
+    private var userDisconnected = false
+
+    /** App kommt in den Vordergrund (oder startet): ggf. still neu verbinden. */
+    fun onAppForeground() {
+        if (state is ConnState.Disconnected || state is ConnState.Error) autoReconnect()
+    }
+
+    /** Bis zu 3 Versuche im Abstand von 5 s – ohne dass der Nutzer etwas drücken muss. */
+    private fun autoReconnect() {
+        val h = host.trim()
+        if (h.isEmpty() || userDisconnected) return
+        if (mode == Mode.PIN && !pinClient.hasToken(h)) return   // nie ungefragt eine PIN auf dem TV anzeigen
+        if (autoJob?.isActive == true) return
+        autoJob = viewModelScope.launch {
+            repeat(3) { attempt ->
+                state = ConnState.Connecting
+                val result = doConnect(h)
+                if (result is ConnState.NeedPin) {
+                    state = result
+                    return@launch
                 }
-            } catch (e: FireTvPinClient.PairingRequired) {
-                ConnState.NeedPin(t)
-            } catch (e: Throwable) {
-                ConnState.Error(friendly(e))
+                state = result
+                if (result is ConnState.Connected) {
+                    if (attempt > 0 || reconnecting) notify("Wieder verbunden")
+                    reconnecting = false
+                    return@launch
+                }
+                delay(5000)
             }
+            reconnecting = false
         }
     }
+
+    private var reconnecting = false
 
     /**
      * PIN-Verbindung. Hängt die PIN-Schnittstelle (z. B. während ein Film läuft),
@@ -125,6 +168,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
+        userDisconnected = true
+        autoJob?.cancel()
         viewModelScope.launch(worker) {
             adbClient.disconnect()
             pinClient.disconnect()
@@ -157,7 +202,11 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                     Toast.makeText(getApplication(), "$name konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Throwable) {
-                withContext(Dispatchers.Main) { state = ConnState.Error("Verbindung verloren: ${friendly(e)}") }
+                withContext(Dispatchers.Main) {
+                    state = ConnState.Error("Verbindung verloren: ${friendly(e)}")
+                    reconnecting = true
+                    autoReconnect()
+                }
             }
         }
     }
@@ -236,6 +285,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 }.isSuccess
                 if (!switched) withContext(Dispatchers.Main) {
                     state = ConnState.Error("Verbindung verloren: ${friendly(e)}")
+                    reconnecting = true
+                    autoReconnect()
                 }
             } finally {
                 pending.decrementAndGet()
@@ -257,8 +308,4 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         irExecutor.shutdown()
     }
 
-    init {
-        // Automatisch verbinden – im PIN-Modus nur, wenn schon gekoppelt (sonst würde der TV ungefragt eine PIN zeigen)
-        if (host.isNotBlank() && (mode == Mode.ADB || pinClient.hasToken(host))) connect(host)
-    }
 }
